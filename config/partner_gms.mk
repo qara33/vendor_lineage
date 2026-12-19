@@ -36,6 +36,12 @@ ifeq ($(WITH_GMS),true)
             else
                 $(call inherit-product-if-exists, vendor/partner_gms/products/gms.mk)
             endif
+        else ifneq (,$(wildcard vendor/gapps))
+            ifeq ($(filter arm,$(TARGET_GAPPS_ARCH) $(TARGET_ARCH)),arm)
+                $(call inherit-product-if-exists, vendor/gapps/arm/arm-vendor.mk)
+            else
+                $(call inherit-product-if-exists, vendor/gapps/arm64/arm64-vendor.mk)
+            endif
         endif
 
         ifneq (,$(wildcard vendor/partner_modules))
