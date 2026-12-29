@@ -45,22 +45,29 @@ class SettingsFlow @JvmOverloads constructor(
         }
 
     fun getString(key: String, default: String = ""): String =
+        getStringForUser(key, userId, default)
+
+    private fun getStringForUser(key: String, targetUser: Int, default: String): String =
         try {
             when (type) {
                 SettingsType.SECURE -> Settings.Secure.getStringForUser(
                     contentResolver,
                     key,
-                    userId,
+                    targetUser,
                 )
                 SettingsType.SYSTEM -> Settings.System.getStringForUser(
                     contentResolver,
                     key,
-                    userId,
+                    targetUser,
                 )
                 SettingsType.GLOBAL -> Settings.Global.getString(contentResolver, key)
             } ?: default
         } catch (_: SecurityException) {
-            default
+            if (targetUser == UserHandle.USER_CURRENT) {
+                getStringForUser(key, UserHandle.myUserId(), default)
+            } else {
+                default
+            }
         }
 
     fun putString(key: String, value: String): Boolean =
@@ -85,24 +92,31 @@ class SettingsFlow @JvmOverloads constructor(
         }
 
     fun getInt(key: String, default: Int = 0): Int =
+        getIntForUser(key, userId, default)
+
+    private fun getIntForUser(key: String, targetUser: Int, default: Int): Int =
         try {
             when (type) {
                 SettingsType.SECURE -> Settings.Secure.getIntForUser(
                     contentResolver,
                     key,
                     default,
-                    userId,
+                    targetUser,
                 )
                 SettingsType.SYSTEM -> Settings.System.getIntForUser(
                     contentResolver,
                     key,
                     default,
-                    userId,
+                    targetUser,
                 )
                 SettingsType.GLOBAL -> Settings.Global.getInt(contentResolver, key, default)
             }
         } catch (_: SecurityException) {
-            default
+            if (targetUser == UserHandle.USER_CURRENT) {
+                getIntForUser(key, UserHandle.myUserId(), default)
+            } else {
+                default
+            }
         }
 
     fun putInt(key: String, value: Int): Boolean =
@@ -127,24 +141,31 @@ class SettingsFlow @JvmOverloads constructor(
         }
 
     fun getFloat(key: String, default: Float = 0f): Float =
+        getFloatForUser(key, userId, default)
+
+    private fun getFloatForUser(key: String, targetUser: Int, default: Float): Float =
         try {
             when (type) {
                 SettingsType.SECURE -> Settings.Secure.getFloatForUser(
                     contentResolver,
                     key,
                     default,
-                    userId,
+                    targetUser,
                 )
                 SettingsType.SYSTEM -> Settings.System.getFloatForUser(
                     contentResolver,
                     key,
                     default,
-                    userId,
+                    targetUser,
                 )
                 SettingsType.GLOBAL -> Settings.Global.getFloat(contentResolver, key, default)
             }
         } catch (_: SecurityException) {
-            default
+            if (targetUser == UserHandle.USER_CURRENT) {
+                getFloatForUser(key, UserHandle.myUserId(), default)
+            } else {
+                default
+            }
         }
 
     fun putFloat(key: String, value: Float): Boolean =
@@ -179,9 +200,23 @@ class SettingsFlow @JvmOverloads constructor(
             try {
                 contentResolver.registerContentObserver(getUri(key), false, observer, userId)
             } catch (_: SecurityException) {
-                trySend(Unit)
-                close()
-                return@callbackFlow
+                if (userId != UserHandle.USER_CURRENT) {
+                    trySend(Unit)
+                    close()
+                    return@callbackFlow
+                }
+                try {
+                    contentResolver.registerContentObserver(
+                        getUri(key),
+                        false,
+                        observer,
+                        UserHandle.myUserId(),
+                    )
+                } catch (_: SecurityException) {
+                    trySend(Unit)
+                    close()
+                    return@callbackFlow
+                }
             }
             if (emitInitial) {
                 trySend(Unit)

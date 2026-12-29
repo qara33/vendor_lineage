@@ -47,6 +47,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
@@ -205,20 +207,21 @@ fun Modifier.axBlurBackground(
 ): Modifier {
     val density = LocalDensity.current
     val view = LocalView.current
-    val blurEnabled = LocalAxBlurEnabled.current && enabled
+    val surfaceAlpha = alpha.coerceIn(0f, 1f)
+    val blurEnabled = LocalAxBlurEnabled.current && enabled && surfaceAlpha > 0.01f
     val blur = remember(view, settingsSpec) {
         BlurEngine(view).apply {
             useSettings(settingsSpec)
             setEnabled(blurEnabled)
         }
     }
+    val nodeOffset = remember { IntArray(2) }
     val tintArgb = tintColor.toArgb()
     val requestedCornerRadiusPx = if (cornerRadius.isSpecified) {
         with(density) { cornerRadius.toPx() }
     } else {
         Float.NaN
     }
-    val surfaceAlpha = alpha.coerceIn(0f, 1f)
     val blurAlpha = (surfaceAlpha * 255).toInt()
     val highlightWidthPx = with(density) { highlightWidth.toPx() }
 
@@ -230,7 +233,13 @@ fun Modifier.axBlurBackground(
         blur.setEnabled(blurEnabled)
     }
 
-    return axBlurFrameTracking(blurEnabled).drawWithContent {
+    return axBlurFrameTracking(blurEnabled, nodeOffset)
+        .onGloballyPositioned { coords ->
+            val pos = coords.positionInRoot()
+            nodeOffset[0] = pos.x.roundToInt()
+            nodeOffset[1] = pos.y.roundToInt()
+        }
+        .drawWithContent {
         val width = size.width.roundToInt()
         val height = size.height.roundToInt()
         val cornerRadiusPx = if (requestedCornerRadiusPx.isFinite()) {
@@ -238,19 +247,25 @@ fun Modifier.axBlurBackground(
         } else {
             size.minDimension * 0.5f
         }
-        val drewBlur = if (blurEnabled && width > 0 && height > 0) {
+        val drewBlur = if (blurEnabled && surfaceAlpha > 0.01f && width > 0 && height > 0) {
             blur.setAlpha(blurAlpha)
             blur.setOverlayColor(tintArgb)
+            val left = nodeOffset[0]
+            val top = nodeOffset[1]
             var result = false
             drawIntoCanvas { canvas ->
+                val nativeCanvas = canvas.nativeCanvas
+                val save = nativeCanvas.save()
+                nativeCanvas.translate(-left.toFloat(), -top.toFloat())
                 result = blur.draw(
-                    canvas.nativeCanvas,
-                    0,
-                    0,
-                    width,
-                    height,
+                    nativeCanvas,
+                    left,
+                    top,
+                    left + width,
+                    top + height,
                     cornerRadiusPx,
                 )
+                nativeCanvas.restoreToCount(save)
             }
             result
         } else {
@@ -281,16 +296,17 @@ fun Modifier.axBlurBackground(
     }
 }
 
-private fun Modifier.axBlurFrameTracking(enabled: Boolean): Modifier =
-    this then AxBlurFrameTrackingElement(enabled)
+private fun Modifier.axBlurFrameTracking(enabled: Boolean, nodeOffset: IntArray): Modifier =
+    this then AxBlurFrameTrackingElement(enabled, nodeOffset)
 
 private data class AxBlurFrameTrackingElement(
     val enabled: Boolean,
+    val nodeOffset: IntArray,
 ) : ModifierNodeElement<AxBlurFrameTrackingNode>() {
-    override fun create() = AxBlurFrameTrackingNode(enabled)
+    override fun create() = AxBlurFrameTrackingNode(enabled, nodeOffset)
 
     override fun update(node: AxBlurFrameTrackingNode) {
-        node.update(enabled)
+        node.update(enabled, nodeOffset)
     }
 
     override fun InspectorInfo.inspectableProperties() {
@@ -301,6 +317,7 @@ private data class AxBlurFrameTrackingElement(
 
 private class AxBlurFrameTrackingNode(
     private var enabled: Boolean,
+    private var nodeOffset: IntArray,
 ) : Modifier.Node(),
     CompositionLocalConsumerModifierNode,
     DrawModifierNode,
@@ -312,28 +329,17 @@ private class AxBlurFrameTrackingNode(
     private var geometry = AxBlurFrameGeometry()
     private var hostView: View? = null
     private var observingPreDraw = false
-    private var skipNextHostDirty = false
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         if (isAttached && enabled) {
-            val viewDirty = hostView?.isDirty == true
             lastCoordinates?.let { updateCoordinates(it) }
-            if (viewDirty) {
-                if (skipNextHostDirty) {
-                    skipNextHostDirty = false
-                } else {
-                    skipNextHostDirty = true
-                    invalidateDraw()
-                }
-            } else {
-                skipNextHostDirty = false
-            }
         }
         true
     }
 
     override val shouldAutoInvalidate = false
 
-    fun update(enabled: Boolean) {
+    fun update(enabled: Boolean, nodeOffset: IntArray) {
+        this.nodeOffset = nodeOffset
         if (this.enabled == enabled) return
         this.enabled = enabled
         updatePreDrawObserver()
@@ -349,7 +355,6 @@ private class AxBlurFrameTrackingNode(
         hostView = null
         lastCoordinates = null
         geometry = AxBlurFrameGeometry()
-        skipNextHostDirty = false
     }
 
     override fun onObservedReadsChanged() {
@@ -382,6 +387,9 @@ private class AxBlurFrameTrackingNode(
 
     private fun updateCoordinates(coordinates: LayoutCoordinates) {
         lastCoordinates = coordinates
+        val pos = coordinates.positionInRoot()
+        nodeOffset[0] = pos.x.roundToInt()
+        nodeOffset[1] = pos.y.roundToInt()
         val bounds = coordinates.boundsInRoot()
         val newPosition = bounds.topLeft
         val newSize = bounds.size
@@ -412,7 +420,6 @@ private class AxBlurFrameTrackingNode(
         if (hostView !== view) {
             removePreDrawObserver()
             hostView = view
-            skipNextHostDirty = false
         }
         if (view != null && !observingPreDraw) {
             view.viewTreeObserver.addOnPreDrawListener(preDrawListener)

@@ -266,7 +266,10 @@ open class BlurEngine @JvmOverloads constructor(
     }
 
     fun setCaptureScale(scale: Float) {
-        captureScale = scale.coerceIn(0.1f, 1f)
+        val next = scale.coerceIn(0.1f, 1f)
+        if (captureScale == next) return
+        captureScale = next
+        sourceBlurDirty = true
     }
 
     fun setBackdropFrozen(frozen: Boolean) {
@@ -728,7 +731,14 @@ open class BlurEngine @JvmOverloads constructor(
             canvas.save()
         }
         clip(canvas, left, top, right, bottom, cornerRadii, cornerRadius, clipPath)
+        val saveNode = canvas.save()
+        if (captureScale != 1f) {
+            val outsetPx = blurRadiusPx.roundToInt().coerceAtLeast(0).toFloat()
+            val invScale = 1f / captureScale
+            canvas.scale(invScale, invScale, -outsetPx, -outsetPx)
+        }
         canvas.drawRenderNode(sourceBlurNode)
+        canvas.restoreToCount(saveNode)
         if (withOverlay) {
             drawOverlay(canvas, left, top, right, bottom, cornerRadii, cornerRadius, clipPath)
         }
@@ -751,11 +761,12 @@ open class BlurEngine @JvmOverloads constructor(
         trackView(source)
         clearSourceContentViews()
         val outset = blurRadiusPx.roundToInt().coerceAtLeast(0)
-        val nodeWidth = (view.width * captureScale).roundToInt() + outset * 2
-        val nodeHeight = (view.height * captureScale).roundToInt() + outset * 2
+        val nodeWidth = ((view.width + outset * 2) * captureScale).roundToInt().coerceAtLeast(1)
+        val nodeHeight = ((view.height + outset * 2) * captureScale).roundToInt().coerceAtLeast(1)
         sourceBlurNode.setPosition(-outset, -outset, view.width + outset, view.height + outset)
         val recordingCanvas = sourceBlurNode.beginRecording(nodeWidth, nodeHeight)
         val save = recordingCanvas.save()
+        recordingCanvas.scale(captureScale, captureScale)
         recordingCanvas.translate(outset.toFloat(), outset.toFloat())
         updateTransformToView(source)
         recordingCanvas.concat(transformMatrix)

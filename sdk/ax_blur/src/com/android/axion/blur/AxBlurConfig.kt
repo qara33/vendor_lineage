@@ -54,17 +54,13 @@ object AxBlurConfig {
     fun getMaxBlurRadiusPx(
         context: Context,
         baseRadiusPx: Float = BASE_MAX_BLUR_RADIUS_PX,
-    ): Float {
-        val computed = getMaxBlurRadiusPx(context.resources, baseRadiusPx)
-        // Respect device-overlaid max_window_blur_radius when available in the host package.
+    ): Float = getMaxBlurRadiusPx(context.resources, baseRadiusPx)
+
+    private fun getDeviceCapPx(context: Context): Float {
         val resId = context.resources.getIdentifier(
             "max_window_blur_radius", "dimen", context.packageName
         )
-        if (resId != 0) {
-            val deviceCap = context.resources.getDimension(resId)
-            if (deviceCap > 0f) return minOf(computed, deviceCap)
-        }
-        return computed
+        return if (resId != 0) context.resources.getDimension(resId) else 0f
     }
 
     @JvmStatic
@@ -89,8 +85,13 @@ object AxBlurConfig {
         val percent = getSecureFloatForCurrentUser(
             context, KEY_SYSTEM_BLUR_RADIUS_PCT, DEFAULT_BLUR_RADIUS_PCT
         )
-        if (!percent.isFinite()) return maxRadius
-        return maxRadius * percent.coerceIn(MIN_BLUR_RADIUS_PCT, MAX_BLUR_RADIUS_PCT) / MAX_BLUR_RADIUS_PCT
+        val resolved = if (!percent.isFinite()) {
+            maxRadius
+        } else {
+            maxRadius * percent.coerceIn(MIN_BLUR_RADIUS_PCT, MAX_BLUR_RADIUS_PCT) / MAX_BLUR_RADIUS_PCT
+        }
+        val deviceCap = getDeviceCapPx(context)
+        return if (deviceCap > 0f) minOf(resolved, deviceCap) else resolved
     }
 
     @JvmStatic
@@ -109,7 +110,9 @@ object AxBlurConfig {
         if (!isLauncherBlurEnabled(context)) return 0
         val maxRadius = getMaxBlurRadiusPx(context)
         val pct = getLauncherBlurRadiusPct(context)
-        return (maxRadius * pct / MAX_LAUNCHER_BLUR_RADIUS_PCT.toFloat()).roundToInt()
+        val resolved = maxRadius * pct / MAX_LAUNCHER_BLUR_RADIUS_PCT.toFloat()
+        val deviceCap = getDeviceCapPx(context)
+        return (if (deviceCap > 0f) minOf(resolved, deviceCap) else resolved).roundToInt()
     }
 
     private fun getSecureFloatForCurrentUser(context: Context, key: String, def: Float): Float =

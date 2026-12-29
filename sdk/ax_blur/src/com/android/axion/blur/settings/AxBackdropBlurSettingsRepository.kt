@@ -85,14 +85,11 @@ internal class AxBackdropBlurSettingsRepository(
         handler: Handler,
         private val onSettingsChanged: () -> Unit,
     ) : AxBackdropBlurSettingsSubscription {
-        private val scope = CoroutineScope(
-            SupervisorJob() + handler.asCoroutineDispatcher("AxBackdropBlurSettings"),
-        )
         private var job: Job? = null
 
         override fun start() {
             if (job != null) return
-            job = scope.launch {
+            job = sharedScope.launch {
                 merge(*flows.toTypedArray()).collect {
                     onSettingsChanged()
                 }
@@ -103,15 +100,29 @@ internal class AxBackdropBlurSettingsRepository(
             job?.cancel()
             job = null
         }
+
+        private val sharedScope: CoroutineScope =
+            if (handler.looper === Looper.getMainLooper()) {
+                mainScope
+            } else {
+                CoroutineScope(SupervisorJob() + handler.asCoroutineDispatcher("AxBackdropBlurSettings"))
+            }
     }
 
     companion object {
+        private val mainScope by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            CoroutineScope(
+                SupervisorJob() +
+                    Handler(Looper.getMainLooper()).asCoroutineDispatcher("AxBackdropBlurSettings"),
+            )
+        }
+
         fun maxBlurRadiusPx(context: Context): Float {
             return AxBlurConfig.getMaxBlurRadiusPx(context)
         }
 
         private fun currentUserId(): Int {
-            return UserHandle.myUserId()
+            return UserHandle.USER_CURRENT
         }
     }
 }
